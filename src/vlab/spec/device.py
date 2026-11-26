@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 from typing import Any, ClassVar
 
+import jinja2
 from mashumaro import DataClassDictMixin
 from mashumaro.config import BaseConfig
 from mashumaro.types import Discriminator
@@ -100,6 +101,18 @@ class Device(DataClassDictMixin):
 
     def vm_names(self) -> list[str]:
         return [vm.name for vm in self.vms()]
+
+
+def render_template(template: str, spec_dir: str, **context: Any) -> str:
+    """Render Jinja2 template (name in <spec_dir>/configs/ or absolute path); undefined variables are errors."""
+    path = Path(template) if Path(template).is_absolute() else Path(spec_dir) / "configs" / template
+    env = jinja2.Environment(
+        loader=jinja2.FileSystemLoader(path.parent),
+        undefined=jinja2.StrictUndefined,
+        keep_trailing_newline=True,
+        autoescape=False,
+    )
+    return env.get_template(path.name).render(**context)
 
 
 def load_device(path: str) -> Device:

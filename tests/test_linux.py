@@ -213,31 +213,54 @@ def test_p2p_port():
     assert d.device_vnets() == [VNet("srv-1", devices=["srv-1"], mtu=9100)]  # mgmt-1 (network:) is not a device network
 
 
-def test_guest_config_from_vars(tmp_path):
-    (tmp_path / "common.libsonnet").write_text("{ user_name: 'alice', user_key: 'key-a\\nkey-b\\n', root_pass: 'x' }")
-    (tmp_path / "s1.jsonnet").write_text("""(import 'common.libsonnet') + { interfaces: {
-      port1: { description: '-> mgmt-1', ip: '172.255.1.9/24', gateway: '172.255.1.254', dns: ['172.255.1.254'] },
-      port2: { ip: '192.168.1.1/24', routes: { '10.0.0.0/8': '192.168.1.254' } },
-    } }""")
-    d = Linux.from_dict({"type": "linux", "name": "s1", "id": 9, "vars_file": "s1.jsonnet",
-                         "ports": [{"network": "mgmt-1"}, {"p2p": "s1_r1"}]})
+
+def write_templates(tmp_path, user_data="#cloud-config\nusers: [{name: {{ user_name }}}]\n"):
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs/ud.j2").write_text(user_data)
+    (tmp_path / "configs/nc.j2").write_text(
+        "version: 2\nethernets:\n{% for p in device.ports %}  eth{{ loop.index0 }}:\n"
+        "    match: {macaddress: '{{ device.mac(loop.index) }}'}\n"
+        "    addresses: [{{ interfaces['eth%d' % loop.index0].ip }}]\n{% endfor %}")
+    (tmp_path / "common.libsonnet").write_text("{ user_name: 'alice' }")
+    (tmp_path / "s1.jsonnet").write_text(
+        "(import 'common.libsonnet') + { interfaces: { eth0: { ip: '10.0.0.1/24' }, eth1: { ip: '10.0.1.1/24' } } }")
+
+
+def make_templated(**kw) -> Linux:
+    return Linux.from_dict({"type": "linux", "name": "r3", "id": 3, "vars_file": "s1.jsonnet",
+                            "user_data_file": "ud.j2", "network_config_file": "nc.j2",
+                            "ports": [{"network": "mgmt-1"}, {"p2p": "s1_r1"}], **kw})
+
+
+def test_templates_rendered(tmp_path):
+    write_templates(tmp_path)
+    d = make_templated()
     d.resolve(str(tmp_path))
-    d.resolve(str(tmp_path))  # idempotent
-    assert (d.user, d.ssh_keys) == ("alice", ["key-a", "key-b"])
-    assert d.ports[0] == Port("mgmt-1", "172.255.1.9/24", gateway="172.255.1.254", dns=["172.255.1.254"])
-    assert d.ports[1] == Port(p2p="s1_r1", ip="192.168.1.1/24", routes={"10.0.0.0/8": "192.168.1.254"})
+    assert yaml.safe_load(d.rendered_user_data) == {"users": [{"name": "alice"}]}
+    assert yaml.safe_load(d.rendered_network_config)["ethernets"] == {
+        "eth0": {"match": {"macaddress": "ca:ff:ee:03:00:01"}, "addresses": ["10.0.0.1/24"]},
+        "eth1": {"match": {"macaddress": "ca:ff:ee:03:00:02"}, "addresses": ["10.0.1.1/24"]},
+    }
+    assert d.user is None and d.ports[0].ip is None  # vars are template input only
+    host = FakeHost()
+    d.prepare(host, overwrite=False)
+    written = [inp for cmd, inp in host.calls if cmd[0] == "tee"]
+    assert written[1:] == [d.rendered_user_data, d.rendered_network_config]  # after meta-data
 
 
-@pytest.mark.parametrize("vars_, err", [
-    ({"user_name": "bob"}, "user: 'bob' in vars differs"),
-    ({"interfaces": {"port4": {"ip": "1.1.1.1/24"}}}, "no such port"),
-    ({"interfaces": {"eth0": {"ip": "1.1.1.1/24"}}}, "no such port"),
-    ({"interfaces": {"port1": {"ip": "1.1.1.1/24"}}}, "port1 ip: '1.1.1.1/24' in vars differs"),
-    ({"interfaces": {"port2": {"mtu": 1500}}}, "unknown key 'mtu'"),
+@pytest.mark.parametrize("user_data, err", [
+    ("users: []\n", "must start with #cloud-config"),
+    ("#cloud-config\nusers: [\n", "not YAML"),
 ])
-def test_guest_config_from_vars_errors(vars_, err):
+def test_template_errors(tmp_path, user_data, err):
+    write_templates(tmp_path, user_data)
     with pytest.raises(ValueError, match=err):
-        make(vars=vars_).resolve("/nonexistent")
+        make_templated().resolve(str(tmp_path))
+
+
+def test_prepare_requires_rendered_templates():
+    with pytest.raises(ValueError, match="nc.j2: template not rendered"):
+        Linux(name="x", id=1, user="u", network_config_file="nc.j2").prepare(FakeHost(), overwrite=False)
 
 
 def test_prepare_requires_user():

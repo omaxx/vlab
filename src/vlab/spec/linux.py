@@ -3,9 +3,11 @@ import json
 import logging
 from typing import Any, ClassVar
 
+import yaml
+
 from ..host import Host
 from ..virt import VM, DHCPHost, Disk
-from .device import Device
+from .device import Device, render_template
 from .port import Port
 
 logger = logging.getLogger(__name__)
@@ -20,45 +22,41 @@ class Linux(Device):
     host interface <device>-<N>.
     cloud-init installs and starts qemu-guest-agent (needs package mirror access, e.g. via NAT mgmt network).
 
-    Guest config may come from vars (see Device) instead of the spec, applied by resolve():
-      user_name: user; user_key: ssh keys, one per line (added to ssh_keys);
-      interfaces: port<N> (1-based) -> {ip, gateway, routes, dns, description (ignored)} for ports[N-1].
-    Other vars keys are ignored (vars files may be shared with other device types).
-    A value set both in the spec and in vars must be equal.
+    Guest config: built from spec fields (user, ssh_keys, port ip/gateway/routes/dns), or from Jinja2 templates
+    user_data_file / network_config_file (name in <spec dir>/configs/ or absolute path), rendered with
+    `vars` (+ `device` = this spec, e.g. device.mac(n), device.ports) by resolve(), like VMX conf_file.
+    Rendered text must be YAML; user-data must start with #cloud-config. meta-data is always built.
     """
 
     type: ClassVar[str] = "linux"
-    user: str | None = None  # required (here or vars user_name); $VAR allowed, e.g. $USER: taken from host env at deploy
+    user: str | None = None  # required without user_data_file; $VAR allowed, e.g. $USER: taken from host env at deploy
     ssh_keys: list[str] = field(default_factory=list)
     ssh_key_files: list[str] = field(default_factory=list)  # paths on host (~ allowed), one key per line
     ports: list[Port] = field(default_factory=list)
     vcpus: int = 1
     memory: int = 4096  # MiB
     image: str = "debian-13-genericcloud-amd64.qcow2"  # in images_dir(host): <host.images_dir>/linux
+    user_data_file: str | None = None  # cloud-init user-data Jinja2 template
+    network_config_file: str | None = None  # cloud-init network-config Jinja2 template
+    rendered_user_data: str | None = field(default=None, init=False, repr=False, compare=False)
+    rendered_network_config: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def resolve(self, spec_dir: str) -> None:
         super().resolve(spec_dir)
-        v = self.vars
-        if "user_name" in v:
-            self.user = _merge(self.user, v["user_name"], f"{self.name}: user")
-        for key in str(v.get("user_key", "")).splitlines():
-            if key.strip() and key not in self.ssh_keys:
-                self.ssh_keys.append(key)
-        for ifname, cfg in v.get("interfaces", {}).items():
-            n = int(ifname[4:]) if ifname.startswith("port") and ifname[4:].isdigit() else 0
-            if not 1 <= n <= len(self.ports):
-                raise ValueError(f"{self.name}: vars interfaces.{ifname}: no such port (port1..port{len(self.ports)})")
-            p = self.ports[n - 1]
-            for k, val in cfg.items():
-                where = f"{self.name}: port{n} {k}"
-                if k == "description":
-                    continue
-                if k in ("ip", "gateway"):
-                    setattr(p, k, _merge(getattr(p, k), val, where))
-                elif k in ("routes", "dns"):
-                    setattr(p, k, _merge(getattr(p, k) or None, val, where))
-                else:
-                    raise ValueError(f"{self.name}: vars interfaces.{ifname}: unknown key {k!r}")
+        if self.user_data_file is not None:
+            self.rendered_user_data = self._render(self.user_data_file, spec_dir)
+            if not self.rendered_user_data.startswith("#cloud-config"):
+                raise ValueError(f"{self.name}: {self.user_data_file}: user-data must start with #cloud-config")
+        if self.network_config_file is not None:
+            self.rendered_network_config = self._render(self.network_config_file, spec_dir)
+
+    def _render(self, template: str, spec_dir: str) -> str:
+        text = render_template(template, spec_dir, device=self, **self.vars)
+        try:
+            yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise ValueError(f"{self.name}: {template}: rendered text is not YAML: {e}") from e
+        return text
 
     def mac(self, n: int) -> str:
         return f"ca:ff:ee:{self.id:02d}:00:{n:02d}"
@@ -135,28 +133,29 @@ class Linux(Device):
         return keys
 
     def prepare(self, host: Host, overwrite: bool) -> None:
+        for tpl, text in ((self.user_data_file, self.rendered_user_data),
+                          (self.network_config_file, self.rendered_network_config)):
+            if tpl is not None and text is None:
+                raise ValueError(f"{self.name}: {tpl}: template not rendered (load spec with load_device)")
         d = host.vm_dir(self.name)
         exists = host.exists(d)
         if exists and not overwrite:
             logger.info("%s: VM `%s`: files kept", host, self.name)
             return
-        if self.user is None:
-            raise ValueError(f"{self.name}: user not set (spec user or vars user_name)")
-        user = host.expand_vars(self.user)  # resolve first: fail before changing anything
-        ssh_keys = self.all_ssh_keys(host)
+        # build first: fail before changing anything
+        user_data = self.rendered_user_data
+        if user_data is None:
+            if self.user is None:
+                raise ValueError(f"{self.name}: user not set (spec user or user_data_file)")
+            user_data = self.user_data(host.expand_vars(self.user), self.all_ssh_keys(host))
+        network_config = self.rendered_network_config or self.network_config()
         if exists:
             host.rm(d)
         host.mkdir(d)
         host.cow(f"{self.images_dir(host)}/{self.image}", f"{d}/{self.name}.qcow2")
         host.write(f"{d}/meta-data", self.meta_data())
-        host.write(f"{d}/user-data", self.user_data(user, ssh_keys))
-        host.write(f"{d}/network-config", self.network_config())
+        host.write(f"{d}/user-data", user_data)
+        host.write(f"{d}/network-config", network_config)
         host.seed_iso(f"{d}/seed.iso", f"{d}/user-data", f"{d}/meta-data", f"{d}/network-config")
         logger.info("%s: VM `%s`: files %s", host, self.name, "rewritten" if exists else "created")
 
-
-def _merge(current: Any, new: Any, where: str) -> Any:
-    """Value from vars for a spec field: the spec may leave it unset or set the same value."""
-    if current is not None and current != new:
-        raise ValueError(f"{where}: {new!r} in vars differs from spec {current!r}")
-    return new

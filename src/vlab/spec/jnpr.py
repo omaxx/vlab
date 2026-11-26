@@ -1,13 +1,10 @@
 from dataclasses import dataclass, field
 import logging
-from pathlib import Path
-from typing import Any, ClassVar
-
-import jinja2
+from typing import ClassVar
 
 from ..host import Host
 from ..virt import VM, DHCPHost, Disk, Interface, SysInfo, VNet
-from .device import DEVICE_VNET_MTU, Device
+from .device import DEVICE_VNET_MTU, Device, render_template
 from .port import Port
 
 logger = logging.getLogger(__name__)
@@ -254,18 +251,6 @@ class VQFX(Junos):
         if self.fresh_dir(host, d, overwrite):
             host.cow(f"{img}/{self.fpc_image}", f"{d}/pfe.qcow2")
             logger.info("%s: VM `%s`: files created", host, self.fpc_name)
-
-
-def render_template(template: str, spec_dir: str, **context: Any) -> str:
-    """Render Jinja2 template (name in <spec_dir>/configs/ or absolute path); undefined variables are errors."""
-    path = Path(template) if Path(template).is_absolute() else Path(spec_dir) / "configs" / template
-    env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(path.parent),
-        undefined=jinja2.StrictUndefined,
-        keep_trailing_newline=True,
-        autoescape=False,
-    )
-    return env.get_template(path.name).render(**context)
 
 
 def inject_config(host: Host, image: str, config: str) -> None:
