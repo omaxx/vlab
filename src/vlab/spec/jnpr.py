@@ -6,7 +6,6 @@ from typing import Any, ClassVar
 import jinja2
 
 from ..host import Host
-from ..utils import load_file
 from ..virt import VM, DHCPHost, Disk, Interface, SysInfo, VNet
 from .device import DEVICE_VNET_MTU, Device
 from .port import Port
@@ -103,9 +102,8 @@ class VMX(Junos):
 
     RE NICs: fxp0 mgmt :00, int :01. FPC NICs: mgmt :0a, int :0b, fab :0c, then ge-0/0/i.
     RE SMBIOS as in Juniper's vRE template (product VM-<name>-161-re-<slot>).
-    config: Jinja2 template of juniper.conf (name in <spec dir>/configs/ or absolute path), rendered with
+    conf_file: Jinja2 template of juniper.conf (name in <spec dir>/configs/ or absolute path), rendered with
     `vars` (+ `device` = this spec) by resolve(); result put into the RE metadata image, loaded at first boot.
-    vars: map, or file (.yaml/.json/.jsonnet, relative to spec dir or absolute) loaded by resolve().
     """
 
     type: ClassVar[str] = "jnpr/vmx"
@@ -114,8 +112,7 @@ class VMX(Junos):
     fpc_memory: int = 2048
     fpc_vcpus: int = 3
     double_re: bool = False
-    config: str | None = None  # juniper.conf Jinja2 template
-    vars: dict[str, Any] | str = field(default_factory=dict)  # template variables, or file with them
+    conf_file: str | None = None  # juniper.conf Jinja2 template
     rendered_config: str | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
@@ -175,14 +172,12 @@ class VMX(Junos):
         return res
 
     def resolve(self, spec_dir: str) -> None:
-        if isinstance(self.vars, str):
-            path = Path(self.vars) if Path(self.vars).is_absolute() else Path(spec_dir) / self.vars
-            self.vars = {str(k): v for k, v in load_file(str(path)).items()}
-        if self.config is not None:
-            self.rendered_config = render_template(self.config, spec_dir, device=self, **self.vars)
+        super().resolve(spec_dir)
+        if self.conf_file is not None:
+            self.rendered_config = render_template(self.conf_file, spec_dir, device=self, **self.vars)
 
     def prepare(self, host: Host, overwrite: bool) -> None:
-        if self.config is not None and self.rendered_config is None:
+        if self.conf_file is not None and self.rendered_config is None:
             raise ValueError(f"{self.name}: config template not rendered (load spec with load_device)")
         config = self.rendered_config
         img = self.images_dir(host)

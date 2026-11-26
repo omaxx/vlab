@@ -101,7 +101,7 @@ def test_prepare_no_config():
 
 def test_prepare_with_rendered_config():
     host = FakeHost()
-    d = make(config="vmx.conf.j2")
+    d = make(conf_file="vmx.conf.j2")
     d.rendered_config = "system { host-name vmx-1; }\n"
     d.prepare(host, overwrite=False)
     cmds = [c for c in host.commands() if c[0] not in ("mcopy", "tar", "tee", "rm") and not c[-1].endswith("/tree/config")]
@@ -111,18 +111,18 @@ def test_prepare_with_rendered_config():
 
 def test_prepare_requires_rendered_config():
     with pytest.raises(ValueError, match="not rendered"):
-        make(config="vmx.conf.j2").prepare(FakeHost(), overwrite=False)
+        make(conf_file="vmx.conf.j2").prepare(FakeHost(), overwrite=False)
 
 
 def test_render_template(tmp_path):
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs/t.j2").write_text("host-name {{ device.name }};\n{% for i in ifs %}{{ i }};\n{% endfor %}")
-    d = make(config="t.j2", vars={"ifs": ["ge-0/0/0", "ge-0/0/1"]})
+    d = make(conf_file="t.j2", vars={"ifs": ["ge-0/0/0", "ge-0/0/1"]})
     d.resolve(str(tmp_path))
     assert d.rendered_config == "host-name vmx-1;\nge-0/0/0;\nge-0/0/1;\n"
     abs_tpl = tmp_path / "abs.j2"
     abs_tpl.write_text("{{ x }}")
-    d = make(config=str(abs_tpl), vars={"x": "abs"})
+    d = make(conf_file=str(abs_tpl), vars={"x": "abs"})
     d.resolve("/nonexistent")  # absolute path: spec dir not used
     assert d.rendered_config == "abs"
 
@@ -133,12 +133,12 @@ def test_vars_from_file(tmp_path):
     (tmp_path / "vars").mkdir()
     (tmp_path / "vars/common.libsonnet").write_text("{ user: 'maxim' }")
     (tmp_path / "vars/vmx-1.jsonnet").write_text("(import 'common.libsonnet') + { ip: '10.0.0.1/32' }")
-    d = make(config="t.j2", vars="vars/vmx-1.jsonnet")  # relative to spec dir, imports relative to the vars file
+    d = make(conf_file="t.j2", vars_file="vars/vmx-1.jsonnet")  # relative to spec dir, imports relative to the vars file
     d.resolve(str(tmp_path))
     assert d.vars == {"user": "maxim", "ip": "10.0.0.1/32"}
     assert d.rendered_config == "maxim 10.0.0.1/32"
     (tmp_path / "abs.yaml").write_text("user: root\nip: 10.0.0.2/32\n")
-    d = make(config="t.j2", vars=str(tmp_path / "abs.yaml"))  # absolute path, any spec format
+    d = make(conf_file="t.j2", vars_file=str(tmp_path / "abs.yaml"))  # absolute path, any spec format
     d.resolve(str(tmp_path))
     assert d.rendered_config == "root 10.0.0.2/32"
 
@@ -146,10 +146,17 @@ def test_vars_from_file(tmp_path):
 def test_vars_file_from_dict_spec(tmp_path):
     (tmp_path / "v.json").write_text('{"x": 1}')
     d = Device.from_dict({"type": "jnpr/vmx", "name": "vmx-1", "id": 1, "version": "v", "re_image": "re.qcow2",
-                          "fpc_image": "fpc.img", "vars": "v.json"})
-    assert d.vars == "v.json"  # spec keeps the path until resolve()
+                          "fpc_image": "fpc.img", "vars_file": "v.json", "vars": {"y": 2}})
+    assert (d.vars_file, d.vars) == ("v.json", {"y": 2})  # file loaded by resolve()
     d.resolve(str(tmp_path))
-    assert d.vars == {"x": 1}
+    assert d.vars == {"x": 1, "y": 2}
+
+
+def test_vars_inline_overrides_file(tmp_path):
+    (tmp_path / "v.json").write_text('{"x": 1, "y": 1}')
+    d = make(vars_file="v.json", vars={"y": 2})
+    d.resolve(str(tmp_path))
+    assert d.vars == {"x": 1, "y": 2}
 
 
 def test_render_undefined_var_fails(tmp_path):
@@ -157,7 +164,7 @@ def test_render_undefined_var_fails(tmp_path):
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs/t.j2").write_text("{{ missing }}")
     with pytest.raises(jinja2.UndefinedError, match="missing"):
-        make(config="t.j2").resolve(str(tmp_path))
+        make(conf_file="t.j2").resolve(str(tmp_path))
 
 
 def test_no_config_no_render(tmp_path):
@@ -192,7 +199,7 @@ def test_inject_config_real_fat_image(tmp_path):
 def test_topology_vmx(ext):
     d = yaml_spec("vmx-1") if ext == "yaml" else load_device(str(TOPOLOGY / "jsonnet/vmx-1.jsonnet"))
     assert isinstance(d, VMX)
-    assert (d.name, d.id, d.mgmt.ip, len(d.ports), d.config) == ("vmx-1", 3, "172.255.1.3/24", 3, "vmx.conf.j2")
+    assert (d.name, d.id, d.mgmt.ip, len(d.ports), d.conf_file) == ("vmx-1", 3, "172.255.1.3/24", 3, "vmx.conf.j2")
     cfg = d.rendered_config
     assert cfg is not None
     for line in ("host-name vmx-1;", "address 172.255.1.3/24;", "ge-0/0/1 {", "address 192.168.2.3/24;",

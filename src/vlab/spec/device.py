@@ -1,7 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from mashumaro import DataClassDictMixin
 from mashumaro.config import BaseConfig
@@ -23,12 +23,16 @@ class Device(DataClassDictMixin):
 
     Every VM carries device=name and every internal VNet devices=[name] as libvirt metadata.
     Subclasses set `type`; Device.from_dict picks the subclass by the spec's `type:` field (required).
+    Device config (guest side) goes in `vars`: inline map and/or `vars_file` (.yaml/.json/.jsonnet,
+    relative to spec dir or absolute), loaded by resolve(); inline keys override the file's.
     """
 
     type: ClassVar[str]
     name: str
     id: int  # 1-99, unique per lab: used for MACs and console ports
     telnet: bool = True  # serial console as telnet on 127.0.0.1:<telnet_port(n)>; False = pty (virsh console)
+    vars: dict[str, Any] = field(default_factory=dict)  # device config variables
+    vars_file: str | None = None  # file with vars, merged under inline vars by resolve()
 
     class Config(BaseConfig):
         discriminator = Discriminator(field="type", include_subtypes=True)
@@ -38,7 +42,10 @@ class Device(DataClassDictMixin):
         return 6000 + self.id * 10 + n if self.telnet else None
 
     def resolve(self, spec_dir: str) -> None:
-        """Resolve files relative to the spec file (e.g. config templates); called by load_device()."""
+        """Resolve files relative to the spec file (vars_file, config templates); called by load_device()."""
+        if self.vars_file is not None:
+            path = Path(self.vars_file) if Path(self.vars_file).is_absolute() else Path(spec_dir) / self.vars_file
+            self.vars = {**{str(k): v for k, v in load_file(str(path)).items()}, **self.vars}
 
     def images_dir(self, host: Host) -> str:
         """Base images of this device type: <host.images_dir>/<type>."""

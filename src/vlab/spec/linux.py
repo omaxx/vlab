@@ -19,16 +19,46 @@ class Linux(Device):
     Port N (1-based): MAC ca:ff:ee:<id>:00:<N> (id as 2 decimal digits, locally administered),
     host interface <device>-<N>.
     cloud-init installs and starts qemu-guest-agent (needs package mirror access, e.g. via NAT mgmt network).
+
+    Guest config may come from vars (see Device) instead of the spec, applied by resolve():
+      user_name: user; user_key: ssh keys, one per line (added to ssh_keys);
+      interfaces: port<N> (1-based) -> {ip, gateway, routes, dns, description (ignored)} for ports[N-1].
+    Other vars keys are ignored (vars files may be shared with other device types).
+    A value set both in the spec and in vars must be equal.
     """
 
     type: ClassVar[str] = "linux"
-    user: str  # $VAR allowed, e.g. $USER: taken from host env at deploy
+    user: str | None = None  # required (here or vars user_name); $VAR allowed, e.g. $USER: taken from host env at deploy
     ssh_keys: list[str] = field(default_factory=list)
     ssh_key_files: list[str] = field(default_factory=list)  # paths on host (~ allowed), one key per line
     ports: list[Port] = field(default_factory=list)
     vcpus: int = 1
     memory: int = 4096  # MiB
     image: str = "debian-13-genericcloud-amd64.qcow2"  # in images_dir(host): <host.images_dir>/linux
+
+    def resolve(self, spec_dir: str) -> None:
+        super().resolve(spec_dir)
+        v = self.vars
+        if "user_name" in v:
+            self.user = _merge(self.user, v["user_name"], f"{self.name}: user")
+        for key in str(v.get("user_key", "")).splitlines():
+            if key.strip() and key not in self.ssh_keys:
+                self.ssh_keys.append(key)
+        for ifname, cfg in v.get("interfaces", {}).items():
+            n = int(ifname[4:]) if ifname.startswith("port") and ifname[4:].isdigit() else 0
+            if not 1 <= n <= len(self.ports):
+                raise ValueError(f"{self.name}: vars interfaces.{ifname}: no such port (port1..port{len(self.ports)})")
+            p = self.ports[n - 1]
+            for k, val in cfg.items():
+                where = f"{self.name}: port{n} {k}"
+                if k == "description":
+                    continue
+                if k in ("ip", "gateway"):
+                    setattr(p, k, _merge(getattr(p, k), val, where))
+                elif k in ("routes", "dns"):
+                    setattr(p, k, _merge(getattr(p, k) or None, val, where))
+                else:
+                    raise ValueError(f"{self.name}: vars interfaces.{ifname}: unknown key {k!r}")
 
     def mac(self, n: int) -> str:
         return f"ca:ff:ee:{self.id:02d}:00:{n:02d}"
@@ -110,6 +140,8 @@ class Linux(Device):
         if exists and not overwrite:
             logger.info("%s: VM `%s`: files kept", host, self.name)
             return
+        if self.user is None:
+            raise ValueError(f"{self.name}: user not set (spec user or vars user_name)")
         user = host.expand_vars(self.user)  # resolve first: fail before changing anything
         ssh_keys = self.all_ssh_keys(host)
         if exists:
@@ -121,3 +153,10 @@ class Linux(Device):
         host.write(f"{d}/network-config", self.network_config())
         host.seed_iso(f"{d}/seed.iso", f"{d}/user-data", f"{d}/meta-data", f"{d}/network-config")
         logger.info("%s: VM `%s`: files %s", host, self.name, "rewritten" if exists else "created")
+
+
+def _merge(current: Any, new: Any, where: str) -> Any:
+    """Value from vars for a spec field: the spec may leave it unset or set the same value."""
+    if current is not None and current != new:
+        raise ValueError(f"{where}: {new!r} in vars differs from spec {current!r}")
+    return new

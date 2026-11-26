@@ -57,6 +57,10 @@ ports:                    # each: network | bridge | p2p | udp
 
 cloud-init installs `qemu-guest-agent`: clean shutdown and `virsh domifaddr <vm> --source agent`.
 
+Guest config can live in vars instead (like router configs, see below): topology keeps only ports -> networks,
+`vars_file: vars/srv-1.jsonnet` gives `user_name`, `user_key` (ssh keys, one per line) and
+`interfaces: {port1: {ip, gateway, routes, dns}, ...}` (`topology/sp/`).
+
 A topology file puts devices and networks together, keyed by name
 (`topology/test.yaml/topology.yaml`: `[srv-1] -- srv-1 -- [vmx-1] -- p2p-1/p2p-2 -- [vmx-2] -- srv-2 -- [srv-2]`):
 
@@ -67,8 +71,8 @@ devices:
     ...
   vmx-1:
     type: jnpr/vmx        # Juniper vMX (RE + FPC VMs); also jnpr/vqfx
-    config: vmx.conf.j2   # Jinja2 template in configs/, rendered with vars
-    vars: {...}           # or a file: vars/vmx-1.jsonnet (also .yaml/.json; topology/sp/vars/)
+    conf_file: vmx.conf.j2  # Jinja2 template in configs/, rendered with vars
+    vars: {...}           # inline, and/or vars_file: vars/vmx-1.jsonnet (also .yaml/.json; inline keys win)
     ports:
       - p2p: srv-1        # same p2p name on two devices = link between them
 networks: {}              # regular networks (like networks/mgmt.yaml)

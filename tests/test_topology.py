@@ -116,7 +116,7 @@ def test_load_topology_resolves_configs_next_to_file(tmp_path):
     (tmp_path / "configs/t.j2").write_text("host-name {{ device.name }};")
     t = load_topology(write(tmp_path, (
         "devices:\n  v1:\n    type: jnpr/vmx\n    id: 9\n    version: x\n    re_image: r\n    fpc_image: f\n"
-        "    config: t.j2\n"
+        "    conf_file: t.j2\n"
     )))
     assert t.devices[0].rendered_config == "host-name v1;"
 

@@ -211,3 +211,35 @@ def test_p2p_port():
     assert [(i.type, i.source) for i in d.vms()[0].interfaces] == [("network", "mgmt-1"), ("network", "srv-1")]
     from vlab.virt import VNet
     assert d.device_vnets() == [VNet("srv-1", devices=["srv-1"], mtu=9100)]  # mgmt-1 (network:) is not a device network
+
+
+def test_guest_config_from_vars(tmp_path):
+    (tmp_path / "common.libsonnet").write_text("{ user_name: 'alice', user_key: 'key-a\\nkey-b\\n', root_pass: 'x' }")
+    (tmp_path / "s1.jsonnet").write_text("""(import 'common.libsonnet') + { interfaces: {
+      port1: { description: '-> mgmt-1', ip: '172.255.1.9/24', gateway: '172.255.1.254', dns: ['172.255.1.254'] },
+      port2: { ip: '192.168.1.1/24', routes: { '10.0.0.0/8': '192.168.1.254' } },
+    } }""")
+    d = Linux.from_dict({"type": "linux", "name": "s1", "id": 9, "vars_file": "s1.jsonnet",
+                         "ports": [{"network": "mgmt-1"}, {"p2p": "s1_r1"}]})
+    d.resolve(str(tmp_path))
+    d.resolve(str(tmp_path))  # idempotent
+    assert (d.user, d.ssh_keys) == ("alice", ["key-a", "key-b"])
+    assert d.ports[0] == Port("mgmt-1", "172.255.1.9/24", gateway="172.255.1.254", dns=["172.255.1.254"])
+    assert d.ports[1] == Port(p2p="s1_r1", ip="192.168.1.1/24", routes={"10.0.0.0/8": "192.168.1.254"})
+
+
+@pytest.mark.parametrize("vars_, err", [
+    ({"user_name": "bob"}, "user: 'bob' in vars differs"),
+    ({"interfaces": {"port4": {"ip": "1.1.1.1/24"}}}, "no such port"),
+    ({"interfaces": {"eth0": {"ip": "1.1.1.1/24"}}}, "no such port"),
+    ({"interfaces": {"port1": {"ip": "1.1.1.1/24"}}}, "port1 ip: '1.1.1.1/24' in vars differs"),
+    ({"interfaces": {"port2": {"mtu": 1500}}}, "unknown key 'mtu'"),
+])
+def test_guest_config_from_vars_errors(vars_, err):
+    with pytest.raises(ValueError, match=err):
+        make(vars=vars_).resolve("/nonexistent")
+
+
+def test_prepare_requires_user():
+    with pytest.raises(ValueError, match="user not set"):
+        Linux(name="x", id=1).prepare(FakeHost(), overwrite=False)
