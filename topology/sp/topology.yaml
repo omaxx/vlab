@@ -1,11 +1,14 @@
-# SP lab from topology/topology.drawio (diagram "sp"): 10 Juniper vMX + 6 Debian CE hosts
-# P: R1-R4, PE: R5-R8, R10, R20; id = router number, link ip .<id> (R10/R20: .9), loopbacks 10.0.0.<id>
-# router links are p2p: networks R<a>_R<b>, subnet 10.0.<a><b>.0/24 (R10/R20 count as 9)
-# CE-<n>: Debian host behind R5-R8/R10/R20, link CE-<n>_R<x> 192.168.<n>.0/24 (CE .1, router .254);
+# SP lab from topology/topology.drawio (diagram "sp"): 12 Juniper vMX + 6 Debian hosts S<n>
+# BB (P): BB1 BB2 (id 11-12), BB11 BB12 BB21 BB22 (id 1-4); PE: PE11 PE12 PE21 PE22 (id 5-8); CE10 (id 10), CE20 (id 20)
+# loopbacks as on diagram: BB<n> 10.0.0.<n>, PE<a><b> 10.<a>.0.<b>, CE<n> 10.<n>.0.1; ipv6 fd00::<o2>:<o3>:<o4>, iso from ipv4
+# router links are p2p: networks <A>_<B>, subnet 10.<area>.<hA><hB>.0/24, ip .<h> (h: BB11-BB22 1-4, BB1/BB2 5/6,
+#   PE11-PE22 5-8, CE 9; area: 0 BB-BB, 1/2 PE1x/PE2x, 10/20 CE10/CE20); iso areas 49.0001/49.0002, BB1/BB2 49.0000
+# S<n>: Debian host behind PE11-PE22/CE10/CE20, link S<n>_<router> 192.168.<n>.0/24 (S .1, router .254);
 #   port 1 mgmt-1 172.255.1.1<n> with default via mgmt-1 NAT (internet), port 2 to the router with
-#   routes 10.0.0.0/8 and 192.168.0.0/16; id 20+<n> (MACs, consoles 6000+id*10)
-# all devices also on mgmt-1 (networks/mgmt.yaml); fxp0 static ip 172.255.1.<id> (vars interfaces.fxp0), no dhcp
-# config template configs/vmx.conf.j2, its vars in vars/<device>.jsonnet (common part: vars/common.libsonnet)
+#   routes 10.0.0.0/8 and 192.168.0.0/16; ids 30-32 (S1x), 40-42 (S2x) (MACs, consoles 6000+id*10)
+# all devices also on mgmt-1 (networks/mgmt.yaml); routers: fxp0 static ip 172.255.1.<id> (vars interfaces.fxp0), no dhcp
+# topology keeps only ports -> networks; device config in vars_file vars/<device>.jsonnet (common part: vars/common.libsonnet):
+#   routers: template conf_file configs/vmx.conf.j2; S hosts: user_name, user_key, interfaces.port<N> (ip, gateway, routes, dns)
 
 x-vmx: &vmx               # common part of all routers (x-* keys are ignored by vlab)
   type: jnpr/vmx
@@ -15,212 +18,194 @@ x-vmx: &vmx               # common part of all routers (x-* keys are ignored by 
   mgmt:
     network: mgmt-1
 
-x-ce: &ce                 # CE hosts: Debian cloud image
+x-s: &s                   # S hosts: Debian cloud image; user, ssh keys, port config in vars/<host>.jsonnet
   type: linux
-  user: maxim
-  ssh_keys:
-    - ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBM9Rs513ppdGvZsALPGJfkz2avWyuhr3DcOl4vGD5mgZVNO1eiKINqom9KrITTAZfU9oWiNvF9JbJ0k0CZq6qBk= omaxx@80a9971740eb
-    - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDVflN8friZ1wjC2eEetBfyprfmrOfUhmMNhBiJxEZhUOKXzeK9jTNlDJR+FLqqMpjS+vp5pSL4A2mV1EDyQvDYLRKnQv4+gFJf+qY+2pMg5AiX2xQflJNJgCUrFnfRQVc9kdrcQU8Ov5VB86b9bm+ulBCyQCQI6XUSGDJ6WZFv9Qs+y8gTUkg7d3me/VQ3QVmrMkCTfC4ooNVHo2cemezWAduLLPOpBtlRiPvkwaChy+iN4462PguxNAL/pYQzAw20lwJfGfBWbbEtbNjD8jc4aUwC/VRKkVanuThxJVsplVZnUSziLfY/IHEzG84hisubVyrH1whkZUOaER/vh18Z maxx.orlov@gmail.com
 
 devices:
-  R1:
+  BB1:
+    <<: *vmx
+    id: 11
+    ports:
+      - p2p: BB1_BB11
+      - p2p: BB1_BB21
+    conf_file: vmx.conf.j2
+    vars_file: vars/BB1.jsonnet
+
+  BB2:
+    <<: *vmx
+    id: 12
+    ports:
+      - p2p: BB2_BB12
+      - p2p: BB2_BB22
+    conf_file: vmx.conf.j2
+    vars_file: vars/BB2.jsonnet
+
+  BB11:
     <<: *vmx
     id: 1
     ports:
-      - p2p: R1_R3
-      - p2p: R1_R4
-      - p2p: R1_R2
-      - p2p: R1_R5
-      - p2p: R1_R6
-    config: vmx.conf.j2
-    vars: vars/R1.jsonnet
+      - p2p: BB11_BB21
+      - p2p: BB11_BB22
+      - p2p: BB11_BB12
+      - p2p: BB11_PE11
+      - p2p: BB11_PE12
+      - p2p: BB1_BB11
+    conf_file: vmx.conf.j2
+    vars_file: vars/BB11.jsonnet
 
-  R2:
+  BB12:
     <<: *vmx
     id: 2
     ports:
-      - p2p: R2_R4
-      - p2p: R2_R3
-      - p2p: R1_R2
-      - p2p: R2_R6
-      - p2p: R2_R5
-    config: vmx.conf.j2
-    vars: vars/R2.jsonnet
+      - p2p: BB12_BB22
+      - p2p: BB12_BB21
+      - p2p: BB11_BB12
+      - p2p: BB12_PE12
+      - p2p: BB12_PE11
+      - p2p: BB2_BB12
+    conf_file: vmx.conf.j2
+    vars_file: vars/BB12.jsonnet
 
-  R3:
+  BB21:
     <<: *vmx
     id: 3
     ports:
-      - p2p: R1_R3
-      - p2p: R2_R3
-      - p2p: R3_R4
-      - p2p: R3_R7
-      - p2p: R3_R8
-    config: vmx.conf.j2
-    vars: vars/R3.jsonnet
+      - p2p: BB11_BB21
+      - p2p: BB12_BB21
+      - p2p: BB21_BB22
+      - p2p: BB21_PE21
+      - p2p: BB21_PE22
+      - p2p: BB1_BB21
+    conf_file: vmx.conf.j2
+    vars_file: vars/BB21.jsonnet
 
-  R4:
+  BB22:
     <<: *vmx
     id: 4
     ports:
-      - p2p: R2_R4
-      - p2p: R1_R4
-      - p2p: R3_R4
-      - p2p: R4_R8
-      - p2p: R4_R7
-    config: vmx.conf.j2
-    vars: vars/R4.jsonnet
+      - p2p: BB12_BB22
+      - p2p: BB11_BB22
+      - p2p: BB21_BB22
+      - p2p: BB22_PE22
+      - p2p: BB22_PE21
+      - p2p: BB2_BB22
+    conf_file: vmx.conf.j2
+    vars_file: vars/BB22.jsonnet
 
-  R5:
+  PE11:
     <<: *vmx
     id: 5
     ports:
-      - p2p: R1_R5
-      - p2p: R2_R5
-      - p2p: R5_R6
-      - p2p: R5_R10
-      - p2p: CE-11_R5
-    config: vmx.conf.j2
-    vars: vars/R5.jsonnet
+      - p2p: BB11_PE11
+      - p2p: BB12_PE11
+      - p2p: PE11_PE12
+      - p2p: PE11_CE10
+      - p2p: S11_PE11
+    conf_file: vmx.conf.j2
+    vars_file: vars/PE11.jsonnet
 
-  R6:
+  PE12:
     <<: *vmx
     id: 6
     ports:
-      - p2p: R2_R6
-      - p2p: R1_R6
-      - p2p: R5_R6
-      - p2p: R6_R10
-      - p2p: CE-12_R6
-    config: vmx.conf.j2
-    vars: vars/R6.jsonnet
+      - p2p: BB12_PE12
+      - p2p: BB11_PE12
+      - p2p: PE11_PE12
+      - p2p: PE12_CE10
+      - p2p: S12_PE12
+    conf_file: vmx.conf.j2
+    vars_file: vars/PE12.jsonnet
 
-  R7:
+  PE21:
     <<: *vmx
     id: 7
     ports:
-      - p2p: R3_R7
-      - p2p: R4_R7
-      - p2p: R7_R8
-      - p2p: R7_R20
-      - p2p: CE-21_R7
-    config: vmx.conf.j2
-    vars: vars/R7.jsonnet
+      - p2p: BB21_PE21
+      - p2p: BB22_PE21
+      - p2p: PE21_PE22
+      - p2p: PE21_CE20
+      - p2p: S21_PE21
+    conf_file: vmx.conf.j2
+    vars_file: vars/PE21.jsonnet
 
-  R8:
+  PE22:
     <<: *vmx
     id: 8
     ports:
-      - p2p: R4_R8
-      - p2p: R3_R8
-      - p2p: R7_R8
-      - p2p: R8_R20
-      - p2p: CE-22_R8
-    config: vmx.conf.j2
-    vars: vars/R8.jsonnet
+      - p2p: BB22_PE22
+      - p2p: BB21_PE22
+      - p2p: PE21_PE22
+      - p2p: PE22_CE20
+      - p2p: S22_PE22
+    conf_file: vmx.conf.j2
+    vars_file: vars/PE22.jsonnet
 
-  R10:
+  CE10:
     <<: *vmx
     id: 10
     ports:
-      - p2p: R5_R10
-      - p2p: R6_R10
-      - p2p: CE-10_R10
-    config: vmx.conf.j2
-    vars: vars/R10.jsonnet
+      - p2p: PE11_CE10
+      - p2p: PE12_CE10
+      - p2p: S10_CE10
+    conf_file: vmx.conf.j2
+    vars_file: vars/CE10.jsonnet
 
-  R20:
+  CE20:
     <<: *vmx
     id: 20
     ports:
-      - p2p: R7_R20
-      - p2p: R8_R20
-      - p2p: CE-20_R20
-    config: vmx.conf.j2
-    vars: vars/R20.jsonnet
+      - p2p: PE21_CE20
+      - p2p: PE22_CE20
+      - p2p: S20_CE20
+    conf_file: vmx.conf.j2
+    vars_file: vars/CE20.jsonnet
 
-  CE-10:
-    <<: *ce
+  S10:
+    <<: *s
     id: 30
     ports:
       - network: mgmt-1
-        ip: 172.255.1.110/24
-        gateway: 172.255.1.254   # default: internet via mgmt-1 NAT
-        dns: [172.255.1.254]
-      - p2p: CE-10_R10       # to R10 ge-0/0/2
-        ip: 192.168.10.1/24
-        routes:
-          10.0.0.0/8: 192.168.10.254
-          192.168.0.0/16: 192.168.10.254
+      - p2p: S10_CE10
+    vars_file: vars/S10.jsonnet
 
-  CE-11:
-    <<: *ce
+  S11:
+    <<: *s
     id: 31
     ports:
       - network: mgmt-1
-        ip: 172.255.1.111/24
-        gateway: 172.255.1.254   # default: internet via mgmt-1 NAT
-        dns: [172.255.1.254]
-      - p2p: CE-11_R5       # to R5 ge-0/0/4
-        ip: 192.168.11.1/24
-        routes:
-          10.0.0.0/8: 192.168.11.254
-          192.168.0.0/16: 192.168.11.254
+      - p2p: S11_PE11
+    vars_file: vars/S11.jsonnet
 
-  CE-12:
-    <<: *ce
+  S12:
+    <<: *s
     id: 32
     ports:
       - network: mgmt-1
-        ip: 172.255.1.112/24
-        gateway: 172.255.1.254   # default: internet via mgmt-1 NAT
-        dns: [172.255.1.254]
-      - p2p: CE-12_R6       # to R6 ge-0/0/4
-        ip: 192.168.12.1/24
-        routes:
-          10.0.0.0/8: 192.168.12.254
-          192.168.0.0/16: 192.168.12.254
+      - p2p: S12_PE12
+    vars_file: vars/S12.jsonnet
 
-  CE-20:
-    <<: *ce
+  S20:
+    <<: *s
     id: 40
     ports:
       - network: mgmt-1
-        ip: 172.255.1.120/24
-        gateway: 172.255.1.254   # default: internet via mgmt-1 NAT
-        dns: [172.255.1.254]
-      - p2p: CE-20_R20       # to R20 ge-0/0/2
-        ip: 192.168.20.1/24
-        routes:
-          10.0.0.0/8: 192.168.20.254
-          192.168.0.0/16: 192.168.20.254
+      - p2p: S20_CE20
+    vars_file: vars/S20.jsonnet
 
-  CE-21:
-    <<: *ce
+  S21:
+    <<: *s
     id: 41
     ports:
       - network: mgmt-1
-        ip: 172.255.1.121/24
-        gateway: 172.255.1.254   # default: internet via mgmt-1 NAT
-        dns: [172.255.1.254]
-      - p2p: CE-21_R7       # to R7 ge-0/0/4
-        ip: 192.168.21.1/24
-        routes:
-          10.0.0.0/8: 192.168.21.254
-          192.168.0.0/16: 192.168.21.254
+      - p2p: S21_PE21
+    vars_file: vars/S21.jsonnet
 
-  CE-22:
-    <<: *ce
+  S22:
+    <<: *s
     id: 42
     ports:
       - network: mgmt-1
-        ip: 172.255.1.122/24
-        gateway: 172.255.1.254   # default: internet via mgmt-1 NAT
-        dns: [172.255.1.254]
-      - p2p: CE-22_R8       # to R8 ge-0/0/4
-        ip: 192.168.22.1/24
-        routes:
-          10.0.0.0/8: 192.168.22.254
-          192.168.0.0/16: 192.168.22.254
+      - p2p: S22_PE22
+    vars_file: vars/S22.jsonnet
 
 networks: {}  # mgmt-1 is in networks/mgmt.yaml; links come from p2p ports
