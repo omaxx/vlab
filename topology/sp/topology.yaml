@@ -8,7 +8,8 @@
 #   routes 10.0.0.0/8 and 192.168.0.0/16; ids 30-32 (S1x), 40-42 (S2x) (MACs, consoles 6000+id*10)
 # all devices also on mgmt-1 (networks/mgmt.yaml); routers: fxp0 static ip 172.255.1.<id> (vars interfaces.fxp0), no dhcp
 # topology keeps only ports -> networks; device config in vars_file vars/<device>.jsonnet (common part: vars/common.libsonnet):
-#   routers: template conf_file configs/vmx.conf.j2; S hosts: user_name, user_key, interfaces.port<N> (ip, gateway, routes, dns)
+#   routers: template conf_file configs/vmx.conf.j2; S hosts: templates user_data_file configs/user_data.j2
+#   (user_name, user_key) and network_config_file configs/network_config.j2 (interfaces.eth<i>: ip, gateway, routes, dns)
 
 x-vmx: &vmx               # common part of all routers (x-* keys are ignored by vlab)
   type: jnpr/vmx
@@ -18,8 +19,10 @@ x-vmx: &vmx               # common part of all routers (x-* keys are ignored by 
   mgmt:
     network: mgmt-1
 
-x-s: &s                   # S hosts: Debian cloud image; user, ssh keys, port config in vars/<host>.jsonnet
+x-s: &s                   # S hosts: Debian cloud image, cloud-init files from templates
   type: linux
+  user_data_file: user_data.j2
+  network_config_file: network_config.j2
 
 devices:
   BB1:

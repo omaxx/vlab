@@ -1,13 +1,13 @@
-// S20 vars (linux: cloud-init user and port config)
+// S20 template vars (configs/user_data.j2, configs/network_config.j2)
 (import 'common.libsonnet') + {
   interfaces: {
-    "port1": {
+    "eth0": {
       description: "-> mgmt-1",
       ip: "172.255.1.120/24",
       gateway: "172.255.1.254",  // default: internet via mgmt-1 NAT
       dns: ["172.255.1.254"],
     },
-    "port2": {
+    "eth1": {
       description: "-> CE20 : ge-0/0/2",
       ip: "192.168.20.1/24",
       routes: {

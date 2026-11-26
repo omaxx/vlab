@@ -1,0 +1,30 @@
+{#- cloud-init network-config (netplan v2) for Linux hosts: port N (1-based) -> guest eth<N-1>, matched by MAC;
+    vars interfaces.eth<i>: ip, gateway (default route), routes {prefix: next hop}, dns [servers] -#}
+version: 2
+ethernets:
+{%- for port in device.ports %}
+{%- set name = "eth%d" % loop.index0 %}
+{%- set ifc = interfaces[name] | default({}) %}
+  {{ name }}:
+    match:
+      macaddress: "{{ device.mac(loop.index) }}"
+    set-name: {{ name }}
+{%- if ifc.ip is defined %}
+    addresses: [{{ ifc.ip | tojson }}]
+{%- endif %}
+{%- if ifc.gateway is defined or ifc.routes is defined %}
+    routes:
+{%- if ifc.gateway is defined %}
+      - to: default
+        via: {{ ifc.gateway | tojson }}
+{%- endif %}
+{%- for to, via in (ifc.routes | default({})).items() %}
+      - to: {{ to | tojson }}
+        via: {{ via | tojson }}
+{%- endfor %}
+{%- endif %}
+{%- if ifc.dns is defined %}
+    nameservers:
+      addresses: {{ ifc.dns | tojson }}
+{%- endif %}
+{%- endfor %}
