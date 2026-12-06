@@ -1,0 +1,14 @@
+{#- cloud-init user-data for Linux hosts; vars: user_name, user_key (ssh keys, one per line) -#}
+#cloud-config
+users:
+  - name: {{ user_name | tojson }}
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+{%- for key in user_key.splitlines() if key.strip() %}
+      - {{ key | tojson }}
+{%- endfor %}
+packages: [qemu-guest-agent]
+# agent unit is started by udev on the virtio port, which appeared before the package was installed
+runcmd:
+  - [systemctl, start, qemu-guest-agent]
