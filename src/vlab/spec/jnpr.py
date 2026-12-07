@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
 import logging
-import re
 from typing import ClassVar
 
 from ..host import Host
@@ -93,14 +92,25 @@ class Junos(Device):
         return True
 
 
+def vmx_re_sysinfo(slot: int) -> SysInfo:
+    """SMBIOS of a vMX RE, as in Juniper's vRE template (product VM-<x>-161-re-<slot>) with a fixed <x>.
+
+    Junos reads its product ID and RE slot from the product, split on "-": <x> must not contain "-"
+    (with "vmx-1" the RE got product ID 0 and no Junos daemon started).
+    """
+    return SysInfo(
+        bios={"vendor": "Juniper"},
+        system={"manufacturer": "VMX", "product": f"VM-vmx-161-re-{slot}", "version": "0.1.0"},
+    )
+
+
 @dataclass(kw_only=True)
 class VMX(Junos):
     """Juniper vMX: RE(s) (vda junos, vdb vmxhdd, vdc metadata-usb) + FPC (hda raw vFPC overlay, usb metadata),
     internal VNets ~int, ~fab.
 
     RE NICs: fxp0 mgmt :00, int :01. FPC NICs: mgmt :0a, int :0b, fab :0c, then ge-0/0/i.
-    RE SMBIOS as in Juniper's vRE template (product VM-<name>-161-re-<slot>); <name> keeps only letters and digits
-    (Junos splits the product on "-": with "vmx-1" the RE gets product ID 0 and no Junos daemon starts).
+    RE SMBIOS: vmx_re_sysinfo(slot), the same for every vMX (no device name in it).
     conf_file: Jinja2 template of juniper.conf (name in <spec dir>/configs/ or absolute path), rendered with
     `vars` (+ `device` = this spec) by resolve(); result put into the RE metadata image, loaded at first boot.
     """
@@ -130,10 +140,7 @@ class VMX(Junos):
                 memory=self.re_memory,
                 uefi=False,
                 telnet_port=self.telnet_port(slot),
-                sysinfo=SysInfo(
-                    bios={"vendor": "Juniper"},
-                    system={"manufacturer": "VMX", "product": f"VM-{re.sub(r'[^A-Za-z0-9]', '', self.name)}-161-re-{slot}", "version": "0.1.0"},
-                ),
+                sysinfo=vmx_re_sysinfo(slot),
                 disks=[
                     Disk("junos.qcow2", "vda"),
                     Disk("vmxhdd.qcow2", "vdb"),
