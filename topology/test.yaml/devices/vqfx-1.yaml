@@ -9,5 +9,5 @@ mgmt:                     # RE em0
   ip: 172.255.1.4/24
   dhcp: true              # fixed lease + DNS name "vqfx-1" in mgmt-1
 ports:                    # xe-0/0/0, xe-0/0/1
-  - p2p: p2p-1
-  - p2p: p2p-2
+  - p2p: vmx-1_vqfx-1      # to vmx-1 ge-0/0/3 (as in topology.yaml)
+  - p2p: vmx-2_vqfx-1      # to vmx-2 ge-0/0/3

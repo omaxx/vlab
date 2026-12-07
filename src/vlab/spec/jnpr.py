@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 import logging
+import re
 from typing import ClassVar
 
 from ..host import Host
@@ -98,7 +99,8 @@ class VMX(Junos):
     internal VNets ~int, ~fab.
 
     RE NICs: fxp0 mgmt :00, int :01. FPC NICs: mgmt :0a, int :0b, fab :0c, then ge-0/0/i.
-    RE SMBIOS as in Juniper's vRE template (product VM-<name>-161-re-<slot>).
+    RE SMBIOS as in Juniper's vRE template (product VM-<name>-161-re-<slot>); <name> keeps only letters and digits
+    (Junos splits the product on "-": with "vmx-1" the RE gets product ID 0 and no Junos daemon starts).
     conf_file: Jinja2 template of juniper.conf (name in <spec dir>/configs/ or absolute path), rendered with
     `vars` (+ `device` = this spec) by resolve(); result put into the RE metadata image, loaded at first boot.
     """
@@ -130,7 +132,7 @@ class VMX(Junos):
                 telnet_port=self.telnet_port(slot),
                 sysinfo=SysInfo(
                     bios={"vendor": "Juniper"},
-                    system={"manufacturer": "VMX", "product": f"VM-{self.name}-161-re-{slot}", "version": "0.1.0"},
+                    system={"manufacturer": "VMX", "product": f"VM-{re.sub(r'[^A-Za-z0-9]', '', self.name)}-161-re-{slot}", "version": "0.1.0"},
                 ),
                 disks=[
                     Disk("junos.qcow2", "vda"),
@@ -199,7 +201,9 @@ class VQFX(Junos):
     """Juniper vQFX: RE (hda) + PFE (hda), both i440fx/IDE/BIOS, internal VNets ~int, ~res.
 
     RE NICs: em0 mgmt :00, em1 int :01, em2 res :02, then data ports xe-0/0/i (on the RE).
-    PFE NICs: mgmt :0a, int :0b. No config injection (no metadata image): factory login.
+    PFE NICs: mgmt :0a, int :0b. No config injection (no metadata image): factory config, login root/Juniper.
+    The factory config runs DHCP on em0, so mgmt `dhcp: true` (fixed lease) gives it the mgmt ip;
+    xe-0/0/* appear once the PFE is up (~2 min after start; tested with RE 19.4R1.10 / PFE 20190102).
     """
 
     type: ClassVar[str] = "jnpr/vqfx"

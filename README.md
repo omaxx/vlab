@@ -62,7 +62,8 @@ vMX `conf_file`: `user_data_file: user_data.j2`, `network_config_file: network_c
 keeps only ports -> networks (`topology/sp/`: guest NICs eth0, eth1, ... matched by `device.mac(n)`).
 
 A topology file puts devices and networks together, keyed by name
-(`topology/test.yaml/topology.yaml`: `[srv-1] -- srv-1 -- [vmx-1] -- p2p-1/p2p-2 -- [vmx-2] -- srv-2 -- [srv-2]`):
+(`topology/test.yaml/topology.yaml`: `[srv-1] -- srv-1 -- [vmx-1] -- p2p-1/p2p-2 -- [vmx-2] -- srv-2 -- [srv-2]`,
+plus `[vqfx-1]` linked to both vMX on ge-0/0/3):
 
 ```yaml
 devices:
