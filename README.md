@@ -107,6 +107,29 @@ uv run vlab -v delete -d srv-1
 
 `-v` info, `-vv` debug (incl. generated XML). `deploy --overwrite` rebuilds existing VM files.
 
+### Remote hypervisor
+
+```shell
+# any command on a remote host: [user@]host[:port] or ~/.ssh/config alias
+uv run vlab --host lab1 deploy -n topology/sp/networks/mgmt.yaml -t topology/sp/topology.yaml
+export VLAB_HOST=lab1        # default for --host; unset = this machine
+uv run vlab start --all
+uv run vlab list vms         # console: ssh -t lab1 telnet 127.0.0.1 <port>
+```
+
+One SSH connection (asyncssh, `src/vlab/ssh.py`) carries everything: commands run as its channels, and
+libvirt talks to the remote `/var/run/libvirt/libvirt-sock` forwarded to a private local socket
+(`qemu+unix:///system?socket=...`). Specs and templates are rendered locally.
+
+Remote host needs:
+- libvirt/QEMU, `qemu-img`, `cloud-localds`, `mtools`, `tar`, and the base images in `/var/lib/vlab/images/`;
+- an ssh user in group `libvirt` (access to `libvirt-sock`), with write access to `/var/lib/vlab` and passwordless `sudo`
+  (bridge `group_fwd_mask`);
+- sshd `AllowStreamLocalForwarding` (default yes).
+
+Client side: the key is in the ssh agent or `~/.ssh/config` `IdentityFile`, and the host is in `~/.ssh/known_hosts`
+(unknown host keys are refused).
+
 ## Tests
 
 ```shell

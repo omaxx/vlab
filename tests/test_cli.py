@@ -146,3 +146,26 @@ def test_list(monkeypatch):
     assert r.exit_code == 0 and "r1" in r.output and "bridge(br0)" in r.output and "/d.qcow2" in r.output
     r = invoke("list", "vnets")
     assert r.exit_code == 0 and "mgmt-1" in r.output and "nat" in r.output
+
+
+@pytest.mark.parametrize("args, env, remote", [
+    (["--host", "lab1"], {}, "lab1"),
+    (["-H", "maxim@lab2"], {"VLAB_HOST": "lab1"}, "maxim@lab2"),
+    ([], {"VLAB_HOST": "lab1"}, "lab1"),
+    ([], {"VLAB_HOST": ""}, None),
+])
+def test_host_option(monkeypatch, args, env, remote):
+    deployed, closed = [], []
+    monkeypatch.setattr(Linux, "deploy", lambda self, host, overwrite: deployed.append(host))
+    monkeypatch.setattr(Host, "close", lambda self: closed.append(self))
+    r = CliRunner().invoke(cli.main, [*args, "deploy", "-d", str(TOPOLOGY / "jsonnet/srv-1.jsonnet")], env=env)
+    assert r.exit_code == 0, r.output
+    assert deployed == [Host(remote=remote)] and closed == deployed  # connection closed on exit
+
+
+def test_list_vms_remote_console(monkeypatch):
+    monkeypatch.setattr(virt, "list_vms", lambda host: [(VM("r1", device="r1", telnet_port=6010), True)])
+    monkeypatch.setattr(Host, "close", lambda self: None)
+    r = CliRunner().invoke(cli.main, ["--host", "lab1", "list", "vms"], env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert "ssh -t lab1 telnet 127.0.0.1 6010" in r.output

@@ -1,6 +1,12 @@
 from dataclasses import dataclass, field
 import re
+import shutil
 import subprocess
+import tempfile
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .ssh import SyncSSH
 
 VAR = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
 
@@ -9,23 +15,59 @@ VAR = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
 class Host:
     """Host (hypervisor) running the VMs.
 
-    Every operation is a separate process started via run(), so it can later be sent over ssh.
+    Every operation is a separate process started via run(): local, or over SSH for a remote host.
+    Remote host: one SSH connection (opened on first use, closed by close()) carries both the commands
+    and libvirt (remote libvirt socket forwarded to a local one).
     Paths may start with "~", expanded to $HOME of the host; expand_vars() substitutes $VAR from the host env.
     """
 
-    ip: str | None = None  # None = local host
+    remote: str | None = None  # [user@]host[:port] or ~/.ssh/config alias; None = local host
     vm_path: str = "/var/lib/vlab"
     uri: str | None = None  # libvirt URI override, e.g. "test:///default"
     _env: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _ssh: "SyncSSH | None" = field(default=None, init=False, repr=False, compare=False)
+    _libvirt_sock: str | None = field(default=None, init=False, repr=False, compare=False)
+
+    REMOTE_LIBVIRT_SOCK = "/var/run/libvirt/libvirt-sock"
 
     @property
     def libvirt_uri(self) -> str:
         if self.uri:
             return self.uri
-        return "qemu:///system" if self.ip is None else f"qemu+ssh://{self.ip}/system"
+        if self.remote is None:
+            return "qemu:///system"
+        if self._libvirt_sock is None:
+            d = tempfile.mkdtemp(prefix="vlab-")  # private dir (0700)
+            try:
+                self.ssh.forward_unix(f"{d}/libvirt.sock", self.REMOTE_LIBVIRT_SOCK)
+            except BaseException:
+                shutil.rmtree(d, ignore_errors=True)
+                raise
+            self._libvirt_sock = f"{d}/libvirt.sock"
+        return f"qemu+unix:///system?socket={self._libvirt_sock}"
+
+    @property
+    def ssh(self) -> "SyncSSH":
+        """SSH connection to the remote host, opened on first use."""
+        if self.remote is None:
+            raise ValueError("local host has no SSH connection")
+        if self._ssh is None:
+            from .ssh import SyncSSH  # asyncssh only needed for remote hosts
+
+            self._ssh = SyncSSH(self.remote)
+        return self._ssh
+
+    def close(self) -> None:
+        """Close the SSH connection (and libvirt socket forwarding) of a remote host; no-op otherwise."""
+        if self._ssh is not None:
+            self._ssh.close()
+            self._ssh = None
+        if self._libvirt_sock is not None:
+            shutil.rmtree(self._libvirt_sock.rsplit("/", 1)[0], ignore_errors=True)
+            self._libvirt_sock = None
 
     def __str__(self) -> str:
-        return self.ip or "localhost"
+        return self.remote or "localhost"
 
     @property
     def images_dir(self) -> str:
@@ -35,7 +77,12 @@ class Host:
         return f"{self.vm_path}/vms/{name}"
 
     def _proc(self, cmd: tuple[str, ...], input: str | None, check: bool) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(cmd, input=input, capture_output=True, text=True, check=check)
+        if self.remote is None:
+            return subprocess.run(cmd, input=input, capture_output=True, text=True, check=check)
+        r = self.ssh.run(cmd, input)
+        if check:
+            r.check_returncode()
+        return r
 
     def run(self, *cmd: str, input: str | None = None) -> str:
         """Run command, return stdout; raise CalledProcessError on non-zero exit."""

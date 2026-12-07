@@ -19,13 +19,19 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 @click.group()
 @click.option("-v", "--verbose", count=True, help="-v: info, -vv: debug")
+@click.option(
+    "-H", "--host", "remote", envvar="VLAB_HOST", metavar="[USER@]HOST",
+    help="remote hypervisor over SSH (~/.ssh/config alias ok); default $VLAB_HOST, else this machine",
+)
 @click.pass_context
-def main(ctx: click.Context, verbose: int) -> None:
+def main(ctx: click.Context, verbose: int, remote: str | None) -> None:
     """Virtual lab on libvirt."""
     logging.basicConfig(
         level=LOG_LEVELS[min(verbose, 2)], format="%(message)s", datefmt="[%X]", handlers=[RichHandler()]
     )
-    ctx.obj = Host()
+    host = Host(remote=remote or None)
+    ctx.obj = host
+    ctx.call_on_close(host.close)
 
 
 SPEC_FILE = click.Path(exists=True, dir_okay=False)
@@ -118,6 +124,8 @@ def list_vms(host: Host) -> None:
         ifaces = ", ".join(f"{i.type}({i.source})" for i in vm.interfaces)
         disks = "\n".join(d.file for d in vm.disks)
         console = f"telnet 127.0.0.1 {vm.telnet_port}" if vm.telnet_port else "virsh console"
+        if host.remote is not None:  # console ports listen on the remote host
+            console = f"ssh -t {host.remote} {console}"
         table.add_row(vm.name, vm.device or "", console, ifaces, disks, style="green" if active else "")
     Console().print(table)
 

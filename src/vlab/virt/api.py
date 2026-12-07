@@ -303,7 +303,7 @@ def _set_fwd_mask(host: Host, net: libvirt.virNetwork) -> None:
     if VNet.from_xml(net.XMLDesc()).forward == "bridge":
         return
     vnet = net.bridgeName()
-    host.run("sudo", "sh", "-c", f"echo {GROUP_FWD_MASK:#x} >/sys/class/net/{vnet}/bridge/group_fwd_mask")
+    host.run("sudo", "-n", "sh", "-c", f"echo {GROUP_FWD_MASK:#x} >/sys/class/net/{vnet}/bridge/group_fwd_mask")
     logger.debug("%s: VNet `%s`: bridge %s group_fwd_mask %#x", host, net.name(), vnet, GROUP_FWD_MASK)
 
 

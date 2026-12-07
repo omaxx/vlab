@@ -1,5 +1,6 @@
 """Host operations run real processes, confined to tmp_path."""
 
+import os
 import shutil
 import subprocess
 
@@ -65,12 +66,69 @@ def test_seed_iso(host, tmp_path, with_net):
     assert host.exists(f"{tmp_path}/seed.iso")
 
 
+class FakeSSH:
+    """Stands in for vlab.ssh.SyncSSH: records runs and forwards."""
+
+    def __init__(self, rc=0):
+        self.rc, self.runs, self.forwards, self.closed = rc, [], [], False
+
+    def run(self, argv, input=None):
+        self.runs.append((tuple(argv), input))
+        return subprocess.CompletedProcess(list(argv), self.rc, "out\n", "err\n")
+
+    def forward_unix(self, local, remote):
+        self.forwards.append((local, remote))
+
+    def close(self):
+        self.closed = True
+
+
+def remote_host(ssh):
+    h = Host(remote="lab1")
+    h._ssh = ssh
+    return h
+
+
 def test_libvirt_uri():
     assert Host().libvirt_uri == "qemu:///system"
-    assert Host(ip="10.0.0.5").libvirt_uri == "qemu+ssh://10.0.0.5/system"
-    assert Host(ip="10.0.0.5", uri="test:///default").libvirt_uri == "test:///default"
+    assert Host(remote="lab1", uri="test:///default").libvirt_uri == "test:///default"
     assert str(Host()) == "localhost"
-    assert str(Host(ip="10.0.0.5")) == "10.0.0.5"
+    assert str(Host(remote="maxim@lab1")) == "maxim@lab1"
+
+
+def test_remote_libvirt_uri_forwards_socket_once():
+    ssh = FakeSSH()
+    h = remote_host(ssh)
+    uri = h.libvirt_uri
+    assert h.libvirt_uri == uri  # forwarded once
+    sock = uri.removeprefix("qemu+unix:///system?socket=")
+    assert ssh.forwards == [(sock, "/var/run/libvirt/libvirt-sock")]
+    d = os.path.dirname(sock)
+    assert os.path.isdir(d) and os.stat(d).st_mode & 0o077 == 0  # private
+    h.close()
+    assert ssh.closed and not os.path.exists(d) and h._ssh is None
+
+
+def test_remote_run_goes_over_ssh():
+    ssh = FakeSSH()
+    h = remote_host(ssh)
+    assert h.run("tee", "/a b", input="x") == "out\n"
+    assert h.exists("/x")
+    assert ssh.runs == [(("tee", "/a b"), "x"), (("test", "-e", "/x"), None)]
+
+
+def test_remote_run_failure_raises():
+    h = remote_host(FakeSSH(rc=2))
+    with pytest.raises(subprocess.CalledProcessError) as e:
+        h.run("false")
+    assert e.value.stderr == "err\n"
+    assert not h.exists("/x")  # check=False: no raise
+
+
+def test_local_host_has_no_ssh():
+    with pytest.raises(ValueError, match="no SSH"):
+        Host().ssh
+    Host().close()  # no-op
 
 
 def test_expand_home(tmp_path, monkeypatch):

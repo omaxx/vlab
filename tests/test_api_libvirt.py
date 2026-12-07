@@ -97,7 +97,7 @@ def test_start_vms_starts_managed_vnets(host, lab):
 
 
 def fwd_mask_cmd(bridge: str) -> tuple[str, ...]:
-    return ("sudo", "sh", "-c", f"echo 0xfff8 >/sys/class/net/{bridge}/bridge/group_fwd_mask")
+    return ("sudo", "-n", "sh", "-c", f"echo 0xfff8 >/sys/class/net/{bridge}/bridge/group_fwd_mask")
 
 
 def test_started_vnets_get_fwd_mask(host, lab):
